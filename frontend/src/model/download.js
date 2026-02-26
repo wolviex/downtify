@@ -2,6 +2,41 @@ import { ref, computed } from 'vue'
 
 import API from '/src/model/api'
 
+const YOUTUBE_URL_RE = /(https?:\/\/)?(www\.)?(youtube\.com|youtu\.be)\//i
+
+function isYouTubeURL(url) {
+  return YOUTUBE_URL_RE.test(url)
+}
+
+function extractYouTubeId(url) {
+  const patterns = [
+    /youtu\.be\/([^?&/]+)/i,
+    /youtube\.com\/watch\?v=([^?&/]+)/i,
+    /youtube\.com\/shorts\/([^?&/]+)/i,
+    /youtube\.com\/embed\/([^?&/]+)/i,
+  ]
+  for (const pattern of patterns) {
+    const match = url.match(pattern)
+    if (match && match[1]) return match[1]
+  }
+  return null
+}
+
+function buildYouTubeSong(url) {
+  const videoId = extractYouTubeId(url)
+  const coverUrl = videoId
+    ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`
+    : ''
+  return {
+    song_id: `yt:${videoId || url}`,
+    name: videoId ? `YouTube ${videoId}` : 'YouTube Video',
+    artist: 'YouTube',
+    album_name: 'YouTube',
+    cover_url: coverUrl,
+    url,
+  }
+}
+
 const STATUS = {
   QUEUED: 'In Queue',
   DOWNLOADING: 'Downloading...',
@@ -99,6 +134,28 @@ export function useDownloadManager() {
   const loading = ref(false)
   function fromURL(url) {
     loading.value = true
+    if (isYouTubeURL(url)) {
+      return API.youtubeInfo(url)
+        .then((res) => {
+          if (res.status === 200) {
+            const song = res.data
+            queue(song)
+            return res
+          }
+          const song = buildYouTubeSong(url)
+          queue(song)
+          return res
+        })
+        .catch((err) => {
+          console.log('YouTube metadata error:', err.message)
+          const song = buildYouTubeSong(url)
+          queue(song)
+          return { status: 200, data: song }
+        })
+        .finally(() => {
+          loading.value = false
+        })
+    }
     return API.open(url)
       .then((res) => {
         console.log('Received Response:', res)

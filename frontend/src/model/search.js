@@ -7,6 +7,11 @@ const results = ref()
 const isSearching = ref(false)
 const error = ref(false)
 const errorValue = ref('')
+const YOUTUBE_URL_RE = /(https?:\/\/)?(www\.)?(youtube\.com|youtu\.be)\//i
+
+function isYouTubeURL(str) {
+  return YOUTUBE_URL_RE.test(str)
+}
 
 function useSearchManager() {
   function isValid(str) {
@@ -18,13 +23,17 @@ function useSearchManager() {
       str.includes('://open.spotify.com/album/') ||
       str.includes('://open.spotify.com/playlist/') ||
       str.includes('://open.spotify.com/show/') ||
-      str.includes('://open.spotify.com/artist/')
+      str.includes('://open.spotify.com/artist/') ||
+      isYouTubeURL(str)
     ) {
       return false
     }
     return true
   }
   function isValidURL(str) {
+    if (isYouTubeURL(str)) {
+      return true
+    }
     if (
       (str.includes('://open.spotify.com/track/') ||
         str.includes('://open.spotify.com/album/') ||

@@ -2,9 +2,12 @@ import asyncio
 import logging
 import os
 import sys
+import subprocess
+import re
+import json
 from pathlib import Path
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from load_dotenv import load_dotenv
@@ -29,6 +32,11 @@ __version__ = '1.1.2'
 logger = logging.getLogger(__name__)
 DOWNLOAD_DIR = Path(os.getenv('DOWNLOAD_DIR', '/downloads'))
 WEB_GUI_LOCATION = os.getenv('WEB_GUI_LOCATION', '/downtify/frontend/dist')
+YOUTUBE_URL_RE = re.compile(r'(https?://)?(www\.)?(youtube\.com|youtu\.be)/', re.IGNORECASE)
+
+
+def is_youtube_url(url: str) -> bool:
+    return bool(YOUTUBE_URL_RE.search(url))
 
 
 def web(web_settings: WebOptions, downloader_settings: DownloaderOptions):
@@ -74,8 +82,6 @@ def web(web_settings: WebOptions, downloader_settings: DownloaderOptions):
         dependencies=[Depends(get_current_state)],
     )
 
-    app_state.api.include_router(router)
-
     @app_state.api.get('/list')
     def list_downloads():
         downloads_dir = str(DOWNLOAD_DIR)
@@ -107,6 +113,97 @@ def web(web_settings: WebOptions, downloader_settings: DownloaderOptions):
         except Exception as e:
             return {'deleted': False, 'error': str(e)}
         return {'deleted': True}
+
+    @app_state.api.post('/api/download/youtube')
+    def download_youtube(url: str, client_id: str | None = None):
+        if not is_youtube_url(url):
+            raise HTTPException(status_code=400, detail='Invalid YouTube URL')
+
+        output_template = str(DOWNLOAD_DIR / '%(title)s.%(ext)s')
+        cmd = [
+            'yt-dlp',
+            '-x',
+            '--audio-format',
+            'mp3',
+            '--no-playlist',
+            '--output',
+            output_template,
+            '--print',
+            'after_move:filepath',
+            url,
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            err = (result.stderr or result.stdout or '').strip()
+            raise HTTPException(
+                status_code=500,
+                detail=err if err else 'yt-dlp failed to download',
+            )
+
+        filepath = None
+        for line in reversed(result.stdout.splitlines()):
+            line = line.strip()
+            if line:
+                filepath = line
+                break
+        if not filepath:
+            raise HTTPException(
+                status_code=500,
+                detail='yt-dlp did not return a file path',
+            )
+        return os.path.basename(filepath)
+
+    @app_state.api.get('/api/youtube/info')
+    def youtube_info(url: str):
+        if not is_youtube_url(url):
+            raise HTTPException(status_code=400, detail='Invalid YouTube URL')
+
+        cmd = [
+            'yt-dlp',
+            '--dump-json',
+            '--no-playlist',
+            '--skip-download',
+            url,
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            err = (result.stderr or result.stdout or '').strip()
+            raise HTTPException(
+                status_code=500,
+                detail=err if err else 'yt-dlp failed to fetch metadata',
+            )
+
+        raw_line = None
+        for line in reversed(result.stdout.splitlines()):
+            line = line.strip()
+            if line:
+                raw_line = line
+                break
+        if not raw_line:
+            raise HTTPException(
+                status_code=500,
+                detail='yt-dlp did not return metadata',
+            )
+
+        data = json.loads(raw_line)
+        title = data.get('title') or 'YouTube Video'
+        uploader = data.get('uploader') or data.get('uploader_id') or 'YouTube'
+        thumbnail = data.get('thumbnail')
+        if not thumbnail:
+            thumbs = data.get('thumbnails') or []
+            if thumbs:
+                thumbnail = thumbs[-1].get('url')
+
+        return {
+            'song_id': f"yt:{data.get('id', url)}",
+            'name': title,
+            'artist': uploader,
+            'album_name': 'YouTube',
+            'cover_url': thumbnail or '',
+            'url': url,
+        }
+
+    app_state.api.include_router(router)
 
     # Add the CORS middleware
     app_state.api.add_middleware(

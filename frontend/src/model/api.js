@@ -14,6 +14,12 @@ const API = axios.create({
 const sessionID = uuidv4()
 console.log('session ID: ', sessionID)
 
+const YOUTUBE_URL_RE = /(https?:\/\/)?(www\.)?(youtube\.com|youtu\.be)\//i
+
+function isYouTubeURL(url) {
+  return YOUTUBE_URL_RE.test(url)
+}
+
 getVersion()
 
 const wsConnection = new WebSocket(
@@ -56,7 +62,16 @@ function open(songURL) {
   }
 }
 
+function youtubeInfo(songURL) {
+  return API.get('/api/youtube/info', { params: { url: songURL } })
+}
+
 function download(songURL) {
+  if (isYouTubeURL(songURL)) {
+    return API.post('/api/download/youtube', null, {
+      params: { url: songURL, client_id: sessionID },
+    })
+  }
   return API.post('/api/download/url', null, {
     params: { url: songURL, client_id: sessionID },
   })
@@ -97,6 +112,7 @@ function ws_onerror(fn) {
 export default {
   search,
   open,
+  youtubeInfo,
   download,
   downloadFileURL,
   listDownloads,
